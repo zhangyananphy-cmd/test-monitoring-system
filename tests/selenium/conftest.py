@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -63,13 +64,15 @@ def selenium_driver(
     options = Options()
     if Path(DEFAULT_CHROME_BINARY).exists():
         options.binary_location = DEFAULT_CHROME_BINARY
-    options.add_argument("--window-size=1920,1080")
+    # Use one maximized browser window so the test content is never shown in
+    # a split/fixed-size layout.
+    options.add_argument("--start-maximized")
     options.add_argument("--disable-notifications")
     options.add_experimental_option("excludeSwitches", ["enable-automation"])
     options.add_experimental_option("useAutomationExtension", False)
 
     driver = webdriver.Chrome(options=options)
-    driver.set_window_size(1920, 1080)
+    driver.maximize_window()
     request.node._managed_driver = driver
 
     if selenium_server:
@@ -78,4 +81,11 @@ def selenium_driver(
 
     yield driver
 
+    if request.config.getoption("--keep-browser"):
+        print("测试执行完成，浏览器将保持打开。按 Ctrl+C 或关闭浏览器后结束。", flush=True)
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
     driver.quit()

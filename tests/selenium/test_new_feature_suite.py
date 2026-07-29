@@ -204,6 +204,13 @@ CASE_DETAILS = {
         "steps": "点击用户菜单中的退出登录，检查确认弹窗后取消。",
         "description": "验证退出登录确认框在最后一步正常展示。",
     },
+    "LOGOUT-002": {
+        "name": "退出登录确认后成功退出",
+        "module": "退出登录",
+        "priority": "P0",
+        "steps": "点击用户菜单中的退出登录，在确认框点击确认，验证跳转回登录页。",
+        "description": "验证退出登录确认后，系统会真正退出并回到登录页。",
+    },
 }
 
 
@@ -248,15 +255,18 @@ def _case_title(case_id: str, title: str, feature: str) -> None:
 
 
 def _ensure_login_page(driver, app_base: str, delay_s: float) -> None:
-    if "#/login" not in driver.current_url:
-        goto_login_fresh(driver, app_base, delay_s)
+    # A shared Selenium session can be authenticated by an earlier suite.
+    # Clear only the application's test session before asserting the login flow.
+    driver.get(app_base)
+    driver.execute_script("window.sessionStorage.removeItem('rtmm-auth-session');")
+    goto_login_fresh(driver, app_base, delay_s)
     assert_text(driver, "捷鹿多参数监测系统")
     wait_visible(driver, By.XPATH, "//input[@placeholder='请输入用户名']", timeout=15)
     wait_visible(driver, By.XPATH, "//input[@placeholder='请输入密码']", timeout=15)
 
 
 def _login(driver, app_base: str, username: str, password: str, delay_s: float) -> None:
-    goto_login_fresh(driver, app_base, delay_s)
+    _ensure_login_page(driver, app_base, delay_s)
     clear_and_fill(driver, wait_visible(driver, By.XPATH, "//input[@placeholder='请输入用户名']"), username, delay_s)
     clear_and_fill(driver, wait_visible(driver, By.XPATH, "//input[@placeholder='请输入密码']"), password, delay_s)
     click_button(driver, "登录", delay_s)
@@ -371,12 +381,47 @@ def _get_confirm_modal(driver, title: str):
     return wait_visible(driver, By.XPATH, xpath, timeout=15, last=True)
 
 
+def _close_add_admin_modal_if_open(driver, delay_s: float) -> None:
+    modal = maybe_wait_visible(
+        driver,
+        By.XPATH,
+        "//*[contains(@class, 'n-modal') or @role='dialog'][.//*[contains(normalize-space(.), '新增管理员')]]",
+        timeout=1,
+        last=True,
+    )
+    if modal is not None:
+        click_cancel(driver, delay_s, root=modal)
+
+
+def _get_add_admin_inputs(driver, modal):
+    """Return only the four fields which are clickable in the active modal."""
+    inputs = visible_elements(modal, By.CSS_SELECTOR, "input.n-input__input-el")
+    clickable = []
+    for input_element in inputs:
+        is_clickable = driver.execute_script(
+            """
+            const element = arguments[0];
+            const rect = element.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return false;
+            const top = document.elementFromPoint(
+              rect.left + rect.width / 2, rect.top + rect.height / 2
+            );
+            return top === element || element.contains(top);
+            """,
+            input_element,
+        )
+        if is_clickable:
+            clickable.append(input_element)
+    if len(clickable) < 4:
+        raise AssertionError("新增管理员弹窗可交互输入框数量不足")
+    return clickable[:4]
+
+
 def _create_admin_via_ui(driver, delay_s: float, admin: dict[str, str]) -> None:
+    _close_add_admin_modal_if_open(driver, delay_s)
     click_button(driver, "新增管理员", delay_s)
     add_modal = get_add_admin_modal(driver)
-    add_inputs = visible_elements(add_modal, By.TAG_NAME, "input")
-    if len(add_inputs) < 4:
-        raise AssertionError("新增管理员弹窗输入框数量不足")
+    add_inputs = _get_add_admin_inputs(driver, add_modal)
     clear_and_fill(driver, add_inputs[0], admin["name"], delay_s)
     clear_and_fill(driver, add_inputs[1], admin["username"], delay_s)
     clear_and_fill(driver, add_inputs[2], admin["password"], delay_s)
@@ -688,11 +733,10 @@ def test_admin_settings_page(
 def test_add_admin_password_mismatch(selenium_driver, selenium_delay_s):
     _case_title("ADMIN-007", "新增管理员密码不一致校验", "管理员设置")
     driver = selenium_driver
+    _close_add_admin_modal_if_open(driver, selenium_delay_s)
     click_button(driver, "新增管理员", selenium_delay_s)
     add_modal = get_add_admin_modal(driver)
-    add_inputs = visible_elements(add_modal, By.TAG_NAME, "input")
-    if len(add_inputs) < 4:
-        raise AssertionError("新增管理员弹窗输入框数量不足")
+    add_inputs = _get_add_admin_inputs(driver, add_modal)
     clear_and_fill(driver, add_inputs[0], "自动化演示", selenium_delay_s)
     clear_and_fill(driver, add_inputs[1], "autodemo", selenium_delay_s)
     clear_and_fill(driver, add_inputs[2], "abc123", selenium_delay_s)
@@ -738,12 +782,39 @@ def test_delete_admin_success(selenium_driver, selenium_delay_s):
 
 
 @pytest.mark.case_id("LOGOUT-001")
-def test_logout_confirm_dialog(selenium_driver, selenium_delay_s):
+def test_logout_confirm_dialog(
+    selenium_driver,
+    selenium_app_base,
+    selenium_delay_s,
+    selenium_username,
+    selenium_password,
+):
     _case_title("LOGOUT-001", "退出登录确认弹窗展示", "退出登录")
     driver = selenium_driver
+    _ensure_logged_in(driver, selenium_app_base, selenium_username, selenium_password, selenium_delay_s)
     click_user_menu(driver, selenium_delay_s)
     click_text(driver, "退出登录", selenium_delay_s)
     assert_text(driver, "退出登录确认")
     assert_text(driver, "确认退出登录")
     screenshot(driver, "pytest-23-logout-confirm.png")
     click_cancel(driver, selenium_delay_s)
+
+
+@pytest.mark.case_id("LOGOUT-002")
+def test_logout_confirm_success(
+    selenium_driver,
+    selenium_app_base,
+    selenium_delay_s,
+    selenium_username,
+    selenium_password,
+):
+    _case_title("LOGOUT-002", "退出登录确认后成功退出", "退出登录")
+    driver = selenium_driver
+    _ensure_logged_in(driver, selenium_app_base, selenium_username, selenium_password, selenium_delay_s)
+    click_user_menu(driver, selenium_delay_s)
+    click_text(driver, "退出登录", selenium_delay_s)
+    assert_text(driver, "退出登录确认")
+    click_button(driver, "确认", selenium_delay_s)
+    wait_visible(driver, By.XPATH, "//input[@placeholder='请输入用户名']", timeout=15)
+    assert_text(driver, "捷鹿多参数监测系统")
+    screenshot(driver, "pytest-24-logout-confirm-success.png")

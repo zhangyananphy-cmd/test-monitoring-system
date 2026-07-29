@@ -403,6 +403,7 @@ def pytest_addoption(parser):
     parser.addoption("--server", action="store", default="")
     parser.addoption("--headed", action="store_true", default=False)
     parser.addoption("--slow-mo", action="store", default="")
+    parser.addoption("--keep-browser", action="store_true", default=False)
 
 
 def pytest_configure(config):

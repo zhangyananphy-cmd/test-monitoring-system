@@ -152,15 +152,30 @@ def wait_login_success(driver: webdriver.Chrome, timeout: int = 30) -> None:
         current_url = driver.current_url
         body_text = driver.execute_script("return document.body.innerText")
         if "#/login" not in current_url:
+            wait_for_app_ready(driver, timeout=timeout)
             return
         if "监测概览" in body_text or "重点关注" in body_text or "警报提醒" in body_text:
+            wait_for_app_ready(driver, timeout=timeout)
             return
         time.sleep(0.3)
     raise TimeoutException("登录后未进入系统首页")
 
 
+def wait_for_app_ready(driver: webdriver.Chrome, timeout: int = 30) -> None:
+    """Block test actions until the application's global progress state is gone."""
+    end = time.time() + timeout
+    loading_texts = ("系统加载中...", "加载中...")
+    while time.time() < end:
+        body_text = driver.execute_script("return document.body.innerText")
+        if not any(text in body_text for text in loading_texts):
+            return
+        time.sleep(0.2)
+    raise TimeoutException("系统全局进度条未完成，禁止继续执行页面操作")
+
+
 def settle(driver: webdriver.Chrome, delay_s: float) -> None:
     wait_for_document_ready(driver, timeout=30)
+    wait_for_app_ready(driver, timeout=30)
     time.sleep(delay_s)
 
 

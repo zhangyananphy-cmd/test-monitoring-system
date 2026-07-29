@@ -1,6 +1,9 @@
 """Non-destructive P0 smoke coverage for the core monitoring modules."""
 from __future__ import annotations
 
+from pathlib import Path
+
+import openpyxl
 import pytest
 from selenium.webdriver.common.by import By
 
@@ -17,7 +20,68 @@ from scripts.run_new_feature_image_demo import (
 )
 
 
-pytestmark = [pytest.mark.functional, pytest.mark.selenium]
+try:
+    import allure
+except Exception:  # pragma: no cover
+    allure = None
+
+
+pytestmark = [pytest.mark.functional, pytest.mark.selenium, pytest.mark.smoke, pytest.mark.regression]
+
+CASE_DETAILS = {
+    "HP-001": {"module": "首页", "name": "全部患者页面加载", "priority": "P0"},
+    "HP-014": {"module": "首页", "name": "重点关注患者页面加载", "priority": "P0"},
+    "HP-009": {"module": "首页", "name": "警报提醒页面加载", "priority": "P1"},
+    "CW-001": {"module": "床位信息", "name": "床位管理页面加载", "priority": "P0"},
+    "WG-001": {"module": "床位信息", "name": "网关管理页面加载", "priority": "P0"},
+    "SB-001": {"module": "设备信息", "name": "监测设备管理页面加载", "priority": "P0"},
+    "XT-001": {"module": "系统设置", "name": "参数设置页面加载", "priority": "P0"},
+    "JB-021": {"module": "患者信息", "name": "患者基本信息页面加载", "priority": "P0"},
+    "JC-005": {"module": "患者信息", "name": "监测记录页面加载", "priority": "P1"},
+    "JB-003": {"module": "患者信息", "name": "患者姓名必填校验", "priority": "P0"},
+    "JB-006": {"module": "患者信息", "name": "患者入院床号必填校验", "priority": "P0"},
+}
+
+REFERENCE_ID_CARD_FILE = Path("/Users/zyn/Projects/多参数监控系统自动化/参考身份证.xlsx")
+
+
+@pytest.fixture(scope="session")
+def reference_id_numbers() -> list[str]:
+    """Load valid test ID numbers without exposing them in test reports."""
+    workbook = openpyxl.load_workbook(REFERENCE_ID_CARD_FILE, read_only=True, data_only=True)
+    try:
+        worksheet = workbook["身份证号码"]
+        values = [str(row[0]).strip().upper() for row in worksheet.iter_rows(min_row=2, values_only=True) if row[0]]
+    finally:
+        workbook.close()
+    valid_values = [value for value in values if len(value) == 18 and value[:17].isdigit() and (value[17].isdigit() or value[17] == "X")]
+    if len(valid_values) < 2:
+        raise AssertionError("参考身份证.xlsx 中至少需要两条格式正确的身份证号")
+    return valid_values
+
+
+@pytest.fixture(autouse=True)
+def allure_case_metadata(request):
+    if allure is None:
+        yield
+        return
+    marker = request.node.get_closest_marker("case_id")
+    case_id = str(marker.args[0]) if marker and marker.args else request.node.name
+    detail = CASE_DETAILS.get(case_id, {})
+    module = detail.get("module", "核心监测")
+    title = detail.get("name", request.node.name)
+    priority = detail.get("priority", "P1")
+    severity = {
+        "P0": allure.severity_level.CRITICAL,
+        "P1": allure.severity_level.NORMAL,
+        "P2": allure.severity_level.MINOR,
+    }
+    allure.dynamic.title(f"{case_id} {title}")
+    allure.dynamic.feature(module)
+    allure.dynamic.story(title)
+    allure.dynamic.severity(severity[priority])
+    allure.dynamic.tag(case_id, "selenium", "smoke", "regression")
+    yield
 
 
 def _open_route(driver, app_base: str, delay_s: float, path: str) -> None:
@@ -202,7 +266,7 @@ def _open_admit_modal(
 
 @pytest.mark.case_id("JB-003")
 def test_admit_patient_name_is_required(
-    selenium_driver, selenium_app_base, selenium_delay_s, selenium_username, selenium_password
+    selenium_driver, selenium_app_base, selenium_delay_s, selenium_username, selenium_password, reference_id_numbers
 ):
     """AUTO-JB-003: 入院时未填写患者姓名应被阻止。"""
     modal = _open_admit_modal(
@@ -211,7 +275,7 @@ def test_admit_patient_name_is_required(
     inputs = visible_elements(modal, By.TAG_NAME, "input")
     if not inputs:
         raise AssertionError("患者入院弹窗未找到身份证号输入框")
-    clear_and_fill(selenium_driver, inputs[0], "110101199001011230", selenium_delay_s)
+    clear_and_fill(selenium_driver, inputs[0], reference_id_numbers[0], selenium_delay_s)
     click_button(selenium_driver, "确定", selenium_delay_s, root=modal)
     assert_text(selenium_driver, "请输入患者姓名")
     screenshot(selenium_driver, "core-jb-003-admit-required-name.png")
@@ -219,7 +283,7 @@ def test_admit_patient_name_is_required(
 
 @pytest.mark.case_id("JB-006")
 def test_admit_patient_bed_is_required(
-    selenium_driver, selenium_app_base, selenium_delay_s, selenium_username, selenium_password
+    selenium_driver, selenium_app_base, selenium_delay_s, selenium_username, selenium_password, reference_id_numbers
 ):
     """AUTO-JB-006: 填写合法身份证号后未选择床号应被阻止。"""
     modal = _open_admit_modal(
@@ -228,7 +292,7 @@ def test_admit_patient_bed_is_required(
     inputs = visible_elements(modal, By.TAG_NAME, "input")
     if len(inputs) < 2:
         raise AssertionError("患者入院弹窗输入框数量不足")
-    clear_and_fill(selenium_driver, inputs[0], "110101199001011230", selenium_delay_s)
+    clear_and_fill(selenium_driver, inputs[0], reference_id_numbers[1], selenium_delay_s)
     clear_and_fill(selenium_driver, inputs[1], "自动化患者", selenium_delay_s)
     click_button(selenium_driver, "确定", selenium_delay_s, root=modal)
     if not modal.is_displayed():
